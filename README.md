@@ -244,6 +244,56 @@ python -m eval.run_ragas
 |---|---|
 | `DATABASE_URL` | Postgres connection string, e.g. `postgresql://cia_user:cia_password@localhost:5432/customer_intelligence` |
 | `ANTHROPIC_API_KEY` | Your Anthropic API key (`sk-ant-...`) -- see `.env.example` |
+| `POLICY_CONTEXT_BACKEND` | `hybrid` (default), or `omneum` to select multiple confident sections after reranking |
+| `POLICY_CONTEXT_TOKEN_BUDGET` | Omneum context budget (default `256`), using the SDK's approximate token counter |
+
+### Optional Omneum policy context
+
+Requires Python 3.11+ on an Omneum-supported macOS or Linux system and an
+initialized Omneum deployment with a running evaluator.
+Install with `python -m pip install -r requirements-omneum.txt`, then set
+`POLICY_CONTEXT_BACKEND=omneum` in `.env`. The SDK reads the deployment's public
+configuration; the application starts the stdio bridge with its own Python
+interpreter. See the [Omneum installation guide](https://github.com/cole-h06/omneum/blob/main/docs/guides/installation.md)
+for evaluator provisioning.
+
+The existing BM25, embedding and cross-encoder pipeline supplies candidates and
+scores. Sections below the existing confidence threshold are excluded before
+Omneum packs the remaining original text and source titles into the budget.
+Sections from one policy file share a stable source identity. Mapping treats
+each section as a claim about that section's text; it does not extract atomic
+policy facts or infer cross-document corroboration. Unknown lineage and document
+modification times remain unspecified.
+
+An empty selection or preparation error returns `NO_CONFIDENT_MATCH`, preserving
+the PolicyAgent's refusal behavior. Query diagnostics stay out of tool output.
+SDK history persistence is disabled for this adapter. `eval/run_ragas.py` still
+evaluates the baseline retriever; it does not measure Omneum selection quality.
+
+To compare retrieved contexts for the existing four `policy_*` evaluation
+questions, after seeding Postgres, ingesting policies, and provisioning Omneum:
+
+```sh
+python -m eval.compare_policy_backends --token-budget 256 --output /tmp/policy-comparison.json
+```
+
+This harness runs retrieval once per question and feeds the same ranked pool to
+both selectors. Its JSON includes original contexts, selected section IDs,
+approximate token counts, refusal expectations, and evaluator failures. It uses
+local embedding/reranking models and Omneum, with no answer generation or paid
+inference. The original hybrid selector keeps one section without a token
+budget; only Omneum uses the requested budget. This is a comparison of the two
+application modes, not an equal-budget benchmark. Model downloads may be needed
+on the first run. Set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to require
+cached models. An evaluator failure records an error and exits nonzero, rather
+than counting as a correct refusal. These outputs support manual context review;
+they do not measure answer faithfulness, precision, or an improvement over hybrid.
+
+Run the integration's offline regression tests with:
+
+```sh
+python -m unittest discover -s tests -v
+```
 
 ## Example Usage
 
