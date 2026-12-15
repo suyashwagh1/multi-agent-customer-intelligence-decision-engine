@@ -1,7 +1,7 @@
-"""Compare retrieved policy contexts without generation or paid inference.
+"""Compare policy contexts; optionally execute an approved downstream Claude plan.
 
 Both selectors receive the same candidate pool. Output records context and
-refusals for manual review; it does not estimate answer quality or faithfulness.
+refusals for manual review. The default mode never executes paid inference.
 """
 
 import argparse
@@ -29,8 +29,32 @@ def evaluation_error_codes(error):
     return [] if code is None else [code]
 
 
-async def compare_case(case, *, token_budget=256, prepare=None):
-    candidates = retrieve_candidates(case["query"])
+def render_passage(candidate):
+    return (
+        f"[{candidate['chunk_id']}]\n"
+        f"SOURCE: {candidate['doc_title']} -- {candidate['section_title']}\n"
+        f"CONTENT: {candidate['content']}"
+    )
+
+
+def pack_relevance_only(candidates, token_budget):
+    """Greedy rerank-order packing; full passages, same rendering/counter as SDK."""
+    selected, passages = [], []
+    for candidate in candidates:
+        proposal = [*passages, render_passage(candidate)]
+        if approximate_tokens("\n\n".join(proposal)) <= token_budget:
+            selected.append(str(candidate["chunk_id"]))
+            passages = proposal
+    context = "\n\n".join(passages)
+    return {
+        "status": "selected" if selected else "refused", "chunk_ids": selected,
+        "context": context, "approximate_tokens": approximate_tokens(context),
+    }
+
+
+async def compare_case(case, *, token_budget=256, prepare=None, candidates=None):
+    if candidates is None:
+        candidates = retrieve_candidates(case["query"])
     confident = [c for c in candidates if c["rerank_score"] >= CONFIDENCE_THRESHOLD]
     best = candidates[0] if candidates else None
     hybrid_refused = best is None or best["rerank_score"] < CONFIDENCE_THRESHOLD
@@ -53,6 +77,7 @@ async def compare_case(case, *, token_budget=256, prepare=None):
             "context": hybrid_context,
             "approximate_tokens": approximate_tokens(hybrid_context),
         },
+        "relevance_only": pack_relevance_only(confident, token_budget),
     }
     if not confident:
         result["omneum"] = {"status": "refused", "chunk_ids": [], "context": "", "approximate_tokens": 0}
@@ -93,9 +118,38 @@ def main():
     parser.add_argument("--cases", type=Path, default=EVAL_PATH)
     parser.add_argument("--token-budget", type=int, default=256)
     parser.add_argument("--output", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-quality", action="store_true", help="Freeze three-arm contexts, rubrics and cost estimate; no Claude calls")
+    mode.add_argument("--evaluate-plan", type=Path, help="Execute a reviewed quality plan; paid Claude calls")
+    parser.add_argument("--budgets", type=int, nargs="+", default=[128, 256], help="Matched relevance-only/Omneum budgets for quality plans")
+    parser.add_argument("--approved-max-cost-usd", type=float, help="Explicit approved ceiling required with --evaluate-plan")
     args = parser.parse_args()
     if args.token_budget < 0:
         parser.error("--token-budget must be nonnegative")
+    if args.approved_max_cost_usd is not None and not args.evaluate_plan:
+        parser.error("--approved-max-cost-usd requires --evaluate-plan")
+    if args.prepare_quality or args.evaluate_plan:
+        from eval.policy_answer_quality import execute_plan, prepare_plan, save_report
+
+        if args.evaluate_plan:
+            if args.approved_max_cost_usd is None:
+                parser.error("Paid inference requires --approved-max-cost-usd after reviewing the plan")
+            if args.output.resolve() == args.evaluate_plan.resolve():
+                parser.error("Run output must differ from the immutable input plan")
+            plan = json.loads(args.evaluate_plan.read_text(encoding="utf-8"))
+            report = execute_plan(plan, args.output, args.approved_max_cost_usd)
+            print(f"Run: {report['run_status']}; recorded cost USD {report['recorded_cost_usd']:.6f}")
+            if report["run_status"] != "complete":
+                raise SystemExit(1)
+        else:
+            cases = json.loads(args.cases.read_text(encoding="utf-8"))
+            report = asyncio.run(prepare_plan(cases, tuple(args.budgets)))
+            save_report(report, args.output)
+            print(json.dumps(report["cost_estimate"], indent=2))
+            if any(row["status"] == "infrastructure_error" for row in report["rows"]):
+                raise SystemExit(1)
+        print(f"JSON and Markdown written to {args.output} and {args.output.with_suffix('.md')}")
+        return
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     results = asyncio.run(run_comparison(cases, args.token_budget))
     report = {
@@ -103,6 +157,7 @@ def main():
         "token_budget": args.token_budget,
         "notes": (
             "Retrieval-only comparison; no generated answers or quality scores. "
+            "Relevance-only and Omneum use matched proxy budgets. "
             "Hybrid retains its original single-section behavior without a token budget. "
             "Omneum receives the same ranked pool, confidence-filtered, with the requested budget. "
             "Timing is omitted because model warm-up and evaluator startup differ."
@@ -111,7 +166,7 @@ def main():
     }
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     for result in results:
-        print(f"{result['id']}: hybrid={result['hybrid']['status']}, omneum={result['omneum']['status']}")
+        print(f"{result['id']}: hybrid={result['hybrid']['status']}, relevance_only={result['relevance_only']['status']}, omneum={result['omneum']['status']}")
     print(f"Contexts written to {args.output}")
     if any(result["omneum"]["status"] == "error" for result in results):
         raise SystemExit(1)

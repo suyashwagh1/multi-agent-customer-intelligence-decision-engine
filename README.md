@@ -278,7 +278,7 @@ python -m eval.compare_policy_backends --token-budget 256 --output /tmp/policy-c
 ```
 
 This harness runs retrieval once per question and feeds the same ranked pool to
-both selectors. Its JSON includes original contexts, selected section IDs,
+the hybrid, relevance-only, and Omneum selectors. Its JSON includes original contexts, selected section IDs,
 approximate token counts, refusal expectations, and evaluator failures. It uses
 local embedding/reranking models and Omneum, with no answer generation or paid
 inference. The original hybrid selector keeps one section without a token
@@ -288,6 +288,20 @@ on the first run. Set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to require
 cached models. An evaluator failure records an error and exits nonzero, rather
 than counting as a correct refusal. These outputs support manual context review;
 they do not measure answer faithfulness, precision, or an improvement over hybrid.
+
+For the optional downstream Claude evaluation, first freeze the contexts, gold
+policy rubric, and API cost estimate without executing inference:
+
+```sh
+python -m eval.compare_policy_backends --prepare-quality --budgets 128 256 --output /tmp/policy-quality-plan.json
+```
+
+Review the JSON and Markdown plan and approve a spending limit before executing
+paid generation and judging. The [evaluation guide](eval/POLICY_COMPARISON.md)
+describes the three arms, scoring definitions, failure handling, actual usage
+reporting, and execution command. Four questions at two matched packing budgets
+require at most 20 generations and 20 judge calls. No downstream improvement has
+been measured by implementing this harness.
 
 Run the integration's offline regression tests with:
 

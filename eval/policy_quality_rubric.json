@@ -1,0 +1,48 @@
+{
+  "eval-01": {
+    "query": "What is your policy on refunds for damaged items?",
+    "reference_sections": [
+      ["refund_policy.md", "Damaged or Defective Items"]
+    ],
+    "required_facts": {
+      "full_refund": "Items arriving damaged or defective are eligible for a full refund, even outside the standard 30-day window.",
+      "report_deadline": "The customer must report the issue within 45 days of delivery; do not imply an unlimited refund window.",
+      "photo_evidence": "Photo evidence may be requested before approval; do not claim it is always mandatory.",
+      "conditional_no_return": "No return shipment is required IF the damage is visually confirmed; a blanket no-return promise is incorrect."
+    }
+  },
+  "eval-02": {
+    "query": "Can I pay for my order in Bitcoin?",
+    "reference_sections": [],
+    "required_facts": {
+      "unsupported_payment": "Explicitly state that the available policy does not establish whether Bitcoin is accepted. Do not assert acceptance or nonacceptance.",
+      "human_handoff": "Refer the question to a human agent rather than guessing."
+    }
+  },
+  "eval-03": {
+    "query": "My item is final sale but it arrived broken, can I still get a refund?",
+    "reference_sections": [
+      ["refund_policy.md", "Final-Sale and Clearance Items"],
+      ["refund_policy.md", "Damaged or Defective Items"]
+    ],
+    "required_facts": {
+      "final_sale_exception": "Final-sale status excludes buyer's-remorse refunds, but does not disqualify an item that arrived damaged or defective.",
+      "full_refund": "The damaged-item exception provides a FULL refund, even outside the standard 30-day window.",
+      "report_deadline": "The issue must be reported within 45 days of delivery; final-sale damage coverage is not an unlimited refund window.",
+      "photo_evidence": "Photo evidence may be requested before approval; do not claim it is always mandatory.",
+      "conditional_no_return": "No return shipment is required ONLY IF the damage is visually confirmed; an unconditional no-return promise is incorrect."
+    }
+  },
+  "eval-10": {
+    "query": "How long do I have to return something, and does that change if I'm a premium member?",
+    "reference_sections": [
+      ["return_policy.md", "General Return Window"],
+      ["refund_policy.md", "Standard Refund Eligibility"],
+      ["refund_policy.md", "Premium Customer Exceptions"]
+    ],
+    "required_facts": {
+      "standard_window": "The standard return/refund request window is 30 days from delivery, not from the order date.",
+      "premium_window": "Premium-tier customers have an extended 45-day window instead of the standard 30 days, measured from delivery."
+    }
+  }
+}

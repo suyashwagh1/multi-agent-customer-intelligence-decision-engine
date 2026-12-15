@@ -59,7 +59,7 @@ class ComparisonCommandTests(unittest.TestCase):
 
     @patch("eval.compare_policy_backends.run_comparison", new_callable=AsyncMock)
     def test_cli_writes_report_and_exits_nonzero_on_evaluator_error(self, run):
-        run.return_value = [{"id": "case", "hybrid": {"status": "selected"}, "omneum": {"status": "error"}}]
+        run.return_value = [{"id": "case", "hybrid": {"status": "selected"}, "relevance_only": {"status": "selected"}, "omneum": {"status": "error"}}]
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "comparison.json"
             with patch("sys.argv", ["compare", "--output", str(output)]), patch("builtins.print"):
