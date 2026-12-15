@@ -32,7 +32,7 @@ def _load_all_chunks():
         register_vector(conn)
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT chunk_id, doc_title, section_title, content, embedding FROM policy_chunks"
+                "SELECT chunk_id, doc_title, section_title, content, embedding, doc_filename FROM policy_chunks"
             )
             rows = cur.fetchall()
     return [
@@ -41,7 +41,11 @@ def _load_all_chunks():
             "doc_title": r[1],
             "section_title": r[2],
             "content": r[3],
-            "embedding": np.array(r[4].to_list()) if r[4] is not None else None,
+            "doc_filename": r[5],
+            "embedding": (
+                np.asarray(r[4].to_list() if hasattr(r[4], "to_list") else r[4])
+                if r[4] is not None else None
+            ),
         }
         for r in rows
     ]
@@ -60,10 +64,12 @@ def _reciprocal_rank_fusion(bm25_ranking, dense_ranking, k=60):
     return sorted(scores.items(), key=lambda x: x[1], reverse=True)
 
 
-def retrieve(query: str, top_k_for_rerank: int = 8):
+def retrieve_candidates(query: str, top_k_for_rerank: int = 8):
+    if top_k_for_rerank < 1:
+        raise ValueError("top_k_for_rerank must be positive")
     chunks = _load_all_chunks()
     if not chunks:
-        return None, None
+        return []
 
     tokenized_corpus = [_tokenize(c["content"]) for c in chunks]
     bm25 = BM25Okapi(tokenized_corpus, b=0.4)
@@ -95,9 +101,28 @@ def retrieve(query: str, top_k_for_rerank: int = 8):
         overlap = len(query_tokens & title_tokens)
         rerank_scores[i] += overlap * TITLE_BOOST
 
-    best_idx = int(np.argmax(rerank_scores))
-    best_score = float(rerank_scores[best_idx])
-    best_chunk = candidates[best_idx]
+    ranked = sorted(
+        zip(candidates, rerank_scores),
+        key=lambda item: float(item[1]),
+        reverse=True,
+    )
+
+    return [
+        {**chunk, "rerank_score": float(score)}
+        for chunk, score in ranked
+    ]
+
+
+def retrieve(query: str, top_k_for_rerank: int = 8):
+    candidates = retrieve_candidates(query, top_k_for_rerank)
+
+    if not candidates:
+        return None, None
+
+    best_chunk = candidates[0].copy()
+    best_score = best_chunk.pop("rerank_score")
+    # Keep the original retrieve() result shape for existing consumers.
+    best_chunk.pop("doc_filename", None)
 
     if best_score < CONFIDENCE_THRESHOLD:
         return None, best_score
